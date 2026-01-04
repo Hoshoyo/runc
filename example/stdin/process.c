@@ -3,7 +3,7 @@
 void
 runc_finalize(Runc_Ctx* ctx)
 {
-    //ctx->rc_clean_dir();
+    ctx->rc_clean_dir();
 }
 
 void

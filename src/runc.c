@@ -161,17 +161,23 @@ runc_match(Runc_Ctx* ctx, const char** in_line, char* pattern, ...)
 void
 runc_clean_dir()
 {
-    Nob_Cmd cmd = {0};
-    nob_cmd_append(&cmd, "rm");
-    nob_cmd_append(&cmd, "*.exp");
-    nob_cmd_append(&cmd, "*.dll");
-    nob_cmd_append(&cmd, "*.ilk");
-    nob_cmd_append(&cmd, "*.pdb");
-    nob_cmd_append(&cmd, "*.lib");
-    nob_cmd_append(&cmd, "*.obj");
-
-    if (!nob_cmd_run(&cmd, 0))
-        return;
+    Nob_File_Paths paths = {0};
+    if(nob_read_entire_dir(".", &paths))
+    {
+        for(size_t i = 0; i < paths.count; ++i)
+        {
+            char* extension = nob_temp_file_ext(paths.items[i]);
+            if(strcmp(extension, ".exp") == 0 
+            || strcmp(extension, ".ilk") == 0
+            || strcmp(extension, ".pdb") == 0
+            || strcmp(extension, ".lib") == 0
+            || strcmp(extension, ".out") == 0
+            || strcmp(extension, ".obj") == 0)
+            {
+                remove(paths.items[i]);
+            }
+        }
+    }
 }
 
 void
@@ -224,6 +230,15 @@ runc_init_helper_api(Runc_Ctx* ctx)
 
 static void* runc_scratch_data;
 
+uint64_t
+runc_file_size(FILE* file)
+{
+    _fseeki64(file, 0, SEEK_END);
+    uint64_t size_bytes = _ftelli64(file);
+    _fseeki64(file, 0, SEEK_SET);
+    return size_bytes;
+}
+
 void
 runc_process_file(Runc_Ctx* ctx, runc_command_t* cmd)
 {
@@ -239,15 +254,6 @@ runc_process_file(Runc_Ctx* ctx, runc_command_t* cmd)
         cmd(ctx, line, index);
         index++;
     }
-}
-
-uint64_t
-runc_file_size(FILE* file)
-{
-    _fseeki64(file, 0, SEEK_END);
-    uint64_t size_bytes = _ftelli64(file);
-    _fseeki64(file, 0, SEEK_SET);
-    return size_bytes;
 }
 
 int
@@ -291,7 +297,7 @@ main(int argc, char** argv)
 
     Nob_Cmd cmd = {0};
     nob_cmd_append(&cmd, "cl", "/nologo");
-    nob_cmd_append(&cmd, "/Zi");
+    //nob_cmd_append(&cmd, "/Zi");
     nob_cmd_append(&cmd, argv[2]);
     nob_cmd_append(&cmd, nob_temp_sprintf("/I%s/../src", runc_path));
     nob_cmd_append(&cmd, "/link", "/DLL");
@@ -299,7 +305,9 @@ main(int argc, char** argv)
 
     if(output == stdout)
     {
-        if (!nob_cmd_run(&cmd, 0))
+        char buffer[256] = {0};
+        sprintf(buffer, "%s.out", name);
+        if (!nob_cmd_run(&cmd, .stdout_path = buffer))
             return 1;
     }
     else 
@@ -323,6 +331,14 @@ main(int argc, char** argv)
     {
         nob_log(NOB_ERROR, "Could not find API runc_command on '%s'.", argv[2]);
         return 1;
+    }
+
+    // NOTE(psv): When getting data from stdin it is not immediately, 
+    // so yeah, we need to wait here.
+    if(input == stdin)
+    {
+        while(runc_file_size(input) == 0)
+            Sleep(10);
     }
 
     Runc_Ctx ctx = { 

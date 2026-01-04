@@ -1106,8 +1106,8 @@ NOBDEF bool nob_cmd_run_opt(Nob_Cmd *cmd, Nob_Cmd_Opt opt)
 
 defer:
     if (opt_fdin)  nob_fd_close(*opt_fdin);
-    if (opt_fdout) nob_fd_close(*opt_fdout);
-    if (opt_fderr) nob_fd_close(*opt_fderr);
+    if (opt_fdout && fdout != stdout) nob_fd_close(*opt_fdout);
+    if (opt_fderr && fderr != stderr) nob_fd_close(*opt_fderr);
     cmd->count = 0;
     return result;
 }
