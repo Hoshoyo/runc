@@ -68,6 +68,7 @@ struct Runc_Ctx {
 
     bool     (*rc_match)(Runc_Ctx* ctx, const char** line, char* pattern, ...);
     bool     (*rc_vmatch)(Runc_Ctx* ctx, const char** line, char* pattern, va_list* args);
+    void     (*rc_clean_dir)();
 };
 
 #ifndef RUNC_API

@@ -159,6 +159,22 @@ runc_match(Runc_Ctx* ctx, const char** in_line, char* pattern, ...)
 }
 
 void
+runc_clean_dir()
+{
+    Nob_Cmd cmd = {0};
+    nob_cmd_append(&cmd, "rm");
+    nob_cmd_append(&cmd, "*.exp");
+    nob_cmd_append(&cmd, "*.dll");
+    nob_cmd_append(&cmd, "*.ilk");
+    nob_cmd_append(&cmd, "*.pdb");
+    nob_cmd_append(&cmd, "*.lib");
+    nob_cmd_append(&cmd, "*.obj");
+
+    if (!nob_cmd_run(&cmd, 0))
+        return;
+}
+
+void
 runc_init_helper_api(Runc_Ctx* ctx)
 {
     ctx->rc_parse_int64 = hpa_parse_int64;
@@ -203,6 +219,7 @@ runc_init_helper_api(Runc_Ctx* ctx)
 
     ctx->rc_match = runc_match;
     ctx->rc_vmatch = runc_vmatch;
+    ctx->rc_clean_dir = runc_clean_dir;
 }
 
 static void* runc_scratch_data;
@@ -217,8 +234,9 @@ runc_process_file(Runc_Ctx* ctx, runc_command_t* cmd)
     while(!feof(input))
     {
         char* line = fgets(runc_scratch_data, ctx->input_size_bytes, input);
-        if(line)
-            cmd(ctx, line, index);
+        if(!line)
+            break;
+        cmd(ctx, line, index);
         index++;
     }
 }
@@ -242,8 +260,34 @@ main(int argc, char** argv)
     }
 
     char* runc_path = nob_temp_dir_name(argv[0]);
+    char* name = nob_temp_file_name(argv[2]);
+    char* ext = nob_temp_file_ext(argv[2]);
+    if(ext)
+        name[strlen(name) - strlen(ext)] = 0;
 
     nob_minimal_log_level = NOB_ERROR;
+
+    FILE* input = 0;
+    if(strcmp(argv[1], "stdin") == 0)
+        input = stdin;
+    else
+        input = fopen(argv[1], "rb");
+    if(!input)
+    {
+        nob_log(NOB_ERROR, "Could not open input file '%s' for read. Error: %s", argv[1], nob_win32_error_message(GetLastError()));
+        return 1;
+    }
+
+    FILE* output = 0;
+    if(strcmp(argv[3], "stdout") == 0)
+        output = stdout;
+    else
+        output = fopen(argv[3], "wb");
+    if(!output)
+    {
+        nob_log(NOB_ERROR, "Could not open output file '%s' for write. Error: %s", argv[3], nob_win32_error_message(GetLastError()));
+        return 1;
+    }
 
     Nob_Cmd cmd = {0};
     nob_cmd_append(&cmd, "cl", "/nologo");
@@ -251,29 +295,23 @@ main(int argc, char** argv)
     nob_cmd_append(&cmd, argv[2]);
     nob_cmd_append(&cmd, nob_temp_sprintf("/I%s/../src", runc_path));
     nob_cmd_append(&cmd, "/link", "/DLL");
-    nob_cmd_append(&cmd, "/OUT:"OUTPUT_DLL_PATH);
+    nob_cmd_append(&cmd, nob_temp_sprintf("/OUT:%s.dll", name));
 
-    if (!nob_cmd_run(&cmd, 0))
-        return 1;
-
-    FILE* input = fopen(argv[1], "rb");
-    if(!input)
+    if(output == stdout)
     {
-        nob_log(NOB_ERROR, "Could not open input file '%s' for read. Error: %s", argv[1], nob_win32_error_message(GetLastError()));
-        return 1;
+        if (!nob_cmd_run(&cmd, 0))
+            return 1;
+    }
+    else 
+    {
+        if (!nob_cmd_run(&cmd, 0))
+            return 1;
     }
 
-    FILE* output = fopen(argv[3], "wb");
-    if(!output)
-    {
-        nob_log(NOB_ERROR, "Could not open output file '%s' for write. Error: %s", argv[3], nob_win32_error_message(GetLastError()));
-        return 1;
-    }
-
-    HMODULE lib = LoadLibraryA(OUTPUT_DLL_PATH);
+    HMODULE lib = LoadLibraryA(nob_temp_sprintf("%s.dll", name));
     if(!lib)
     {
-        nob_log(NOB_ERROR, "Could not open library "OUTPUT_DLL_PATH". Error: %s", nob_win32_error_message(GetLastError()));
+        nob_log(NOB_ERROR, "Could not open library %s. Error: %s", nob_temp_sprintf("%s.dll"), nob_win32_error_message(GetLastError()));
         return 1;
     }
 
