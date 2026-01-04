@@ -1,0 +1,283 @@
+#define NOB_IMPLEMENTATION
+#include <nob.h>
+#include <string.h>
+#include <stdio.h>
+#include <assert.h>
+
+#define RUNC_API
+#include "runc.h"
+
+#define HPA_IMPLEMENTATION
+#include "hpa.h"
+
+#define OUTPUT_DLL_PATH "output_runc.dll"
+
+void (*i_runc_initialize)(Runc_Ctx* user);
+void (*i_runc_finalize)(Runc_Ctx* user);
+void (*i_runc_command)(Runc_Ctx* ctx, const char* line, uint64_t index);
+
+typedef void runc_initialize_t(Runc_Ctx*);
+typedef void runc_finalize_t(Runc_Ctx*);
+typedef void runc_command_t(Runc_Ctx*, const char*, uint64_t);
+
+bool
+is_whitespace(char c)
+{
+    return (c == ' ') || (c == '\t') || (c == '\r');
+}
+
+static char 
+rc_parse_char(const char** stream)
+{
+	const char* at = *stream;
+    char result = *at;
+	*stream = at + 1;
+	return result;
+}
+
+bool
+runc_match(Runc_Ctx* ctx, const char** in_line, char* pattern, ...)
+{
+    const char* line = *in_line;
+
+    va_list args;
+    va_start(args, pattern);
+
+    for(char* at = pattern; *at; ++at)
+    {
+        char c = *at;
+        switch(c)
+        {
+            case ' ': case '\t': case '\r': {
+                if(!is_whitespace(*line))
+                    return false;
+                while(is_whitespace(*line)) 
+                    line++;
+            } break;
+            case '{': {
+                at++;
+                const char* id = at;
+
+                int id_len = (*at == '*') ? at++, 1 : ctx->rc_parse_identifier(&at);
+                if(id_len <= 0)
+                    return false;
+
+                if(*at != '}')
+                    return false;
+
+                if(id_len == 1)
+                {
+                    switch(*id)
+                    {
+                        case '*': {
+                            char end = at[1];
+                            *va_arg(args, const char**) = line;
+                            int size = 0;
+                            while(*line != end && *line != '\n')
+                            {
+                                size++;
+                                line++;
+                            }
+                            *va_arg(args, int*) = size;
+                        } break;
+                        case 'd': {
+                            if(*line >= '0' && *line <= '9' || (line[0] == '-' && line[1] >= '0' && line[1] <= '9'))
+                                *va_arg(args, int64_t*) = ctx->rc_parse_int64(&line);
+                            else
+                                return false;
+                        } break;
+                        case 'x': {
+                            if(*line >= '0' && *line <= '9' || *line >= 'a' && *line <= 'f' || *line >= 'A' && *line <= 'F')
+                                *va_arg(args, uint64_t*) = ctx->rc_parse_uint64_hex(&line);
+                            else
+                                return false;
+                        } break;
+                        default: 
+                            return false;
+                    }
+                }
+                else if(strncmp(id, "id", id_len) == 0)
+                {
+                    if(*line >= 'a' && *line <= 'z' || *line >= 'A' && *line <= 'Z' || *line == '_')
+                    {
+                        *va_arg(args, const char**) = line;
+                        *va_arg(args, int*) = ctx->rc_parse_identifier(&line);
+                    }
+                    else
+                        return false;
+                }
+                else
+                {
+                    bool found = false;
+                    for(int i = 0; i < MAX_USER_TYPES; ++i)
+                    {
+                        if(strncmp(id, ctx->user_types[i].typename, strlen(ctx->user_types[i].typename)) == 0)
+                        {
+                            found = true;
+                            ctx->user_types[i].match_func(ctx, &line, args);
+                            break;
+                        }
+                    }
+                    if(!found)
+                        return false;
+                }
+            } break;
+            default: {
+                if(*line != c)
+                    return false;
+                line++;
+            } break;
+        }
+    }
+
+    *in_line = line;
+    return true;
+}
+
+void
+runc_init_helper_api(Runc_Ctx* ctx)
+{
+    ctx->rc_parse_int64 = hpa_parse_int64;
+    ctx->rc_parse_int32 = hpa_parse_int32;
+    ctx->rc_parse_int16 = hpa_parse_int16;
+    ctx->rc_parse_int8 = hpa_parse_int8;
+    ctx->rc_parse_int64_length = hpa_parse_int64_length;
+    ctx->rc_parse_int32_length = hpa_parse_int32_length;
+    ctx->rc_parse_int16_length = hpa_parse_int16_length;
+    ctx->rc_parse_int8_length = hpa_parse_int8_length;
+    ctx->rc_parse_uint64 = hpa_parse_uint64;
+    ctx->rc_parse_uint32 = hpa_parse_uint32;
+    ctx->rc_parse_uint16 = hpa_parse_uint16;
+    ctx->rc_parse_uint8 = hpa_parse_uint8;
+    ctx->rc_parse_uint64_length = hpa_parse_uint64_length;
+    ctx->rc_parse_uint32_length = hpa_parse_uint32_length;
+    ctx->rc_parse_uint16_length = hpa_parse_uint16_length;
+    ctx->rc_parse_uint8_length = hpa_parse_uint8_length;
+    ctx->rc_parse_uint64_hex = hpa_parse_uint64_hex;
+    ctx->rc_parse_uint64_prefixed_hex = hpa_parse_uint64_prefixed_hex;
+    ctx->rc_parse_uint64_hex_length = hpa_parse_uint64_hex_length;
+    ctx->rc_parse_uint64_prefixed_hex_length = hpa_parse_uint64_prefixed_hex_length;
+    ctx->rc_parse_uint64_oct = hpa_parse_uint64_oct;
+    ctx->rc_parse_uint64_oct_length = hpa_parse_uint64_oct_length;
+    ctx->rc_parse_uint64_bin = hpa_parse_uint64_bin;
+    ctx->rc_parse_uint64_bin_length = hpa_parse_uint64_bin_length;
+    ctx->rc_parse_float64 = hpa_parse_float64;
+    ctx->rc_parse_float32 = hpa_parse_float32;
+    ctx->rc_parse_float64_length = hpa_parse_float64_length;
+    ctx->rc_parse_float32_length = hpa_parse_float32_length;
+    ctx->rc_parse_identifier = hpa_parse_identifier;
+    ctx->rc_parse_identifier_length = hpa_parse_identifier_length;
+    ctx->rc_parse_escape_sequence = hpa_parse_escape_sequence;
+    ctx->rc_parse_whitespace = hpa_parse_whitespace;
+    ctx->rc_parse_until_eol = hpa_parse_until_eol;
+    ctx->rc_parse_until_eol_length = hpa_parse_until_eol_length;
+    ctx->rc_parse_until_char = hpa_parse_until_char;
+    ctx->rc_parse_until_char_length = hpa_parse_until_char_length;
+    ctx->rc_parse_keyword = hpa_parse_keyword;
+    ctx->rc_parse_keyword_length = hpa_parse_keyword_length;
+    ctx->rc_parse_char = rc_parse_char;
+
+    ctx->rc_match = runc_match;
+}
+
+static void* runc_scratch_data;
+
+void
+runc_process_file(Runc_Ctx* ctx, runc_command_t* cmd)
+{
+    assert(ctx->input && ctx->output && "input and output file must be set");
+
+    FILE* input = ctx->input;
+    uint64_t index = 0;
+    while(!feof(input))
+    {
+        char* line = fgets(runc_scratch_data, ctx->input_size_bytes, input);
+        if(line)
+            cmd(ctx, line, index);
+        index++;
+    }
+}
+
+uint64_t
+runc_file_size(FILE* file)
+{
+    _fseeki64(file, 0, SEEK_END);
+    uint64_t size_bytes = _ftelli64(file);
+    _fseeki64(file, 0, SEEK_SET);
+    return size_bytes;
+}
+
+int
+main(int argc, char** argv)
+{
+    if(argc <= 3)
+    {
+        printf("usage: %s <input_file> <commands.c> <output_file>\n", argv[0]);
+        return 0;
+    }
+
+    char* runc_path = nob_temp_dir_name(argv[0]);
+
+    nob_minimal_log_level = NOB_ERROR;
+
+    Nob_Cmd cmd = {0};
+    nob_cmd_append(&cmd, "cl", "/nologo");
+    nob_cmd_append(&cmd, "/Zi");
+    nob_cmd_append(&cmd, argv[2]);
+    nob_cmd_append(&cmd, nob_temp_sprintf("/I%s/../src", runc_path));
+    nob_cmd_append(&cmd, "/link", "/DLL");
+    nob_cmd_append(&cmd, "/OUT:"OUTPUT_DLL_PATH);
+
+    if (!nob_cmd_run(&cmd, 0))
+        return 1;
+
+    FILE* input = fopen(argv[1], "rb");
+    if(!input)
+    {
+        nob_log(NOB_ERROR, "Could not open input file '%s' for read. Error: %s", argv[1], nob_win32_error_message(GetLastError()));
+        return 1;
+    }
+
+    FILE* output = fopen(argv[3], "wb");
+    if(!output)
+    {
+        nob_log(NOB_ERROR, "Could not open output file '%s' for write. Error: %s", argv[3], nob_win32_error_message(GetLastError()));
+        return 1;
+    }
+
+    HMODULE lib = LoadLibraryA(OUTPUT_DLL_PATH);
+    if(!lib)
+    {
+        nob_log(NOB_ERROR, "Could not open library "OUTPUT_DLL_PATH". Error: %s", nob_win32_error_message(GetLastError()));
+        return 1;
+    }
+
+    i_runc_initialize = (runc_initialize_t*)GetProcAddress(lib, "runc_initialize");
+    i_runc_finalize = (runc_finalize_t*)GetProcAddress(lib, "runc_finalize");
+    i_runc_command = (runc_command_t*)GetProcAddress(lib, "runc_command");
+
+    if(!i_runc_command)
+    {
+        nob_log(NOB_ERROR, "Could not find API runc_command on '%s'.", argv[2]);
+        return 1;
+    }
+
+    Runc_Ctx ctx = { 
+        .input = input, 
+        .input_size_bytes = runc_file_size(input),
+        .output = output,
+    };
+
+    runc_scratch_data = calloc(1, ctx.input_size_bytes + 1);
+    runc_init_helper_api(&ctx);
+
+    if(i_runc_initialize)
+        i_runc_initialize(&ctx);
+
+    runc_process_file(&ctx, i_runc_command);
+
+    if(i_runc_finalize)
+        i_runc_finalize(&ctx);
+
+    return 0;
+}

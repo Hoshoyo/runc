@@ -1,0 +1,10 @@
+bin/
+*.exe
+*.old
+*.pdb
+*.txt
+*.ilk
+*.lib
+*.exp
+*.dll
+*.obj
