@@ -10,7 +10,7 @@
 #define HPA_IMPLEMENTATION
 #include "hpa.h"
 
-#define OUTPUT_DLL_PATH "output_runc.dll"
+#define USE_CLANG 1
 
 void (*i_runc_initialize)(Runc_Ctx* user);
 void (*i_runc_finalize)(Runc_Ctx* user);
@@ -55,7 +55,7 @@ runc_vmatch(Runc_Ctx* ctx, const char** in_line, char* pattern, va_list* args)
                 at++;
                 const char* id = at;
 
-                int id_len = (*at == '*') ? at++, 1 : ctx->rc_parse_identifier(&at);
+                int id_len = (*at == '*') ? at++, 1 : ctx->rc_parse_identifier((const char**)&at);
                 if(id_len <= 0)
                     return false;
 
@@ -296,12 +296,19 @@ main(int argc, char** argv)
     }
 
     Nob_Cmd cmd = {0};
+#if USE_CLANG
+    nob_cmd_append(&cmd, "clang", "-shared");
+    nob_cmd_append(&cmd, argv[2]);
+    nob_cmd_append(&cmd, nob_temp_sprintf("-I%s/../src", runc_path));
+    nob_cmd_append(&cmd, "-o", nob_temp_sprintf("%s.dll", name));
+#else
     nob_cmd_append(&cmd, "cl", "/nologo");
     //nob_cmd_append(&cmd, "/Zi");
     nob_cmd_append(&cmd, argv[2]);
     nob_cmd_append(&cmd, nob_temp_sprintf("/I%s/../src", runc_path));
     nob_cmd_append(&cmd, "/link", "/DLL");
     nob_cmd_append(&cmd, nob_temp_sprintf("/OUT:%s.dll", name));
+#endif
 
     if(output == stdout)
     {
@@ -319,7 +326,7 @@ main(int argc, char** argv)
     HMODULE lib = LoadLibraryA(nob_temp_sprintf("%s.dll", name));
     if(!lib)
     {
-        nob_log(NOB_ERROR, "Could not open library %s. Error: %s", nob_temp_sprintf("%s.dll"), nob_win32_error_message(GetLastError()));
+        nob_log(NOB_ERROR, "Could not open library %s. Error: %s", nob_temp_sprintf("%s.dll", name), nob_win32_error_message(GetLastError()));
         return 1;
     }
 

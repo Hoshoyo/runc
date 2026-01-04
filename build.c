@@ -5,7 +5,8 @@
 #define SOURCE_PATH "../src"
 #define INCLUDE_PATH ".."
 #define OPTIMIZATION 0
-#define DEBUG 1
+#define USE_CLANG 1
+#define DEBUG 0
 
 void
 search_path_for_source(const char* input_path, Nob_File_Paths* source_paths)
@@ -52,7 +53,11 @@ int
 build_runc()
 {
     Nob_Cmd cmd = {0};
+#if USE_CLANG
+    nob_cmd_append(&cmd, "clang");
+#else
     nob_cmd_append(&cmd, "cl", "/nologo");
+#endif
 
 #if DEBUG
     debug_flags(&cmd);
@@ -64,7 +69,7 @@ build_runc()
     // Source
     nob_cmd_append(&cmd, SOURCE_PATH"/*.c");
     nob_cmd_append(&cmd, "-I"INCLUDE_PATH);
-    nob_cc_output(&cmd, "runc");
+    nob_cc_output(&cmd, "runc.exe");
     
     if (!nob_cmd_run(&cmd, 0))
         return 1;
