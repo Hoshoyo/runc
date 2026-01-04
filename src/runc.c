@@ -36,12 +36,9 @@ rc_parse_char(const char** stream)
 }
 
 bool
-runc_match(Runc_Ctx* ctx, const char** in_line, char* pattern, ...)
+runc_vmatch(Runc_Ctx* ctx, const char** in_line, char* pattern, va_list* args)
 {
     const char* line = *in_line;
-
-    va_list args;
-    va_start(args, pattern);
 
     for(char* at = pattern; *at; ++at)
     {
@@ -71,24 +68,39 @@ runc_match(Runc_Ctx* ctx, const char** in_line, char* pattern, ...)
                     {
                         case '*': {
                             char end = at[1];
-                            *va_arg(args, const char**) = line;
+                            *va_arg(*args, const char**) = line;
                             int size = 0;
                             while(*line != end && *line != '\n')
                             {
                                 size++;
                                 line++;
                             }
-                            *va_arg(args, int*) = size;
+                            *va_arg(*args, int*) = size;
                         } break;
                         case 'd': {
                             if(*line >= '0' && *line <= '9' || (line[0] == '-' && line[1] >= '0' && line[1] <= '9'))
-                                *va_arg(args, int64_t*) = ctx->rc_parse_int64(&line);
+                            {
+                                int64_t* iarg = va_arg(*args, int64_t*);
+                                *iarg = ctx->rc_parse_int64(&line);
+                            }
                             else
                                 return false;
                         } break;
                         case 'x': {
                             if(*line >= '0' && *line <= '9' || *line >= 'a' && *line <= 'f' || *line >= 'A' && *line <= 'F')
-                                *va_arg(args, uint64_t*) = ctx->rc_parse_uint64_hex(&line);
+                            {
+                                uint64_t* uarg = va_arg(*args, uint64_t*);
+                                *uarg = ctx->rc_parse_uint64_hex(&line);
+                            }
+                            else
+                                return false;
+                        } break;
+                        case 'f': {
+                            if(*line >= '0' && *line <= '9')
+                            {
+                                double* darg = va_arg(*args, double*);
+                                *darg = ctx->rc_parse_float64(&line);
+                            }
                             else
                                 return false;
                         } break;
@@ -100,8 +112,10 @@ runc_match(Runc_Ctx* ctx, const char** in_line, char* pattern, ...)
                 {
                     if(*line >= 'a' && *line <= 'z' || *line >= 'A' && *line <= 'Z' || *line == '_')
                     {
-                        *va_arg(args, const char**) = line;
-                        *va_arg(args, int*) = ctx->rc_parse_identifier(&line);
+                        const char** substline = va_arg(*args, const char**);
+                        *substline = line;
+                        int* toint = va_arg(*args, int*);
+                        *toint = ctx->rc_parse_identifier(&line);
                     }
                     else
                         return false;
@@ -132,6 +146,16 @@ runc_match(Runc_Ctx* ctx, const char** in_line, char* pattern, ...)
 
     *in_line = line;
     return true;
+}
+
+bool
+runc_match(Runc_Ctx* ctx, const char** in_line, char* pattern, ...)
+{
+    va_list args;
+    va_start(args, pattern); 
+    bool res = runc_vmatch(ctx, in_line, pattern, &args);
+    va_end(args);
+    return res;
 }
 
 void
@@ -178,6 +202,7 @@ runc_init_helper_api(Runc_Ctx* ctx)
     ctx->rc_parse_char = rc_parse_char;
 
     ctx->rc_match = runc_match;
+    ctx->rc_vmatch = runc_vmatch;
 }
 
 static void* runc_scratch_data;

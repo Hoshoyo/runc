@@ -25,26 +25,21 @@ typedef struct {
 } LogData;
 
 bool
-match_time(Runc_Ctx* ctx, const char** line, va_list args)
+match_time(Runc_Ctx* ctx, const char** line, va_list* args)
 {
-    if(ctx->rc_match(ctx, line, "{d}:{d}:{d}.{d}"))
-    {
-        
-    }
-    return false;
+    Time* plex = va_arg(*args, Time*);
+    return ctx->rc_match(ctx, line, "{d}:{d}:{d}.{d}", &plex->hour, &plex->min, &plex->sec, &plex->ms);
 }
 
 void
 runc_initialize(Runc_Ctx* ctx)
 {
     ctx->user_types[0] = (Runc_UserType){ .match_func = match_time, .typename = "Time" };
-    fprintf(ctx->output, "Initialized\n");
 }
 
 void
-runc_command(Runc_Ctx* ctx, const char* line, uint64_t index)
+example_expanded(Runc_Ctx* ctx, const char* line, uint64_t index)
 {
-#if 0
     LogData log = {0};
     if(ctx->rc_match(ctx, &line, "#{x} #{x} {d}/{d} {d}:{d}:{d}.{d} | {d}:{d}:{d}.{d} : #Log#{id} {*}\n",
         &log.thread, &log.checksum, 
@@ -56,13 +51,26 @@ runc_command(Runc_Ctx* ctx, const char* line, uint64_t index)
     {
         fprintf(ctx->output, "[%llu] LogData(%d/%d): %.*s", index, log.date.day, log.date.month, log.log_data.length, log.log_data.data);
     }
-#else
+}
+
+void
+example_compressed(Runc_Ctx* ctx, const char* line, uint64_t index)
+{
     LogData log = {0};
-    if(ctx->rc_match(ctx, &line, "#{x} #{x} {d}/{d} {Time}",
+    if(ctx->rc_match(ctx, &line, "#{x} #{x} {d}/{d} {Time} {Time}",
         &log.thread, &log.checksum, 
-        &log.date.day, &log.date.month))
+        &log.date.day, &log.date.month, 
+        &log.server_time, &log.user_time))
     {
-        fprintf(ctx->output, "[%llu] LogData(%d/%d)\n", index, log.date.day, log.date.month);
+        fprintf(ctx->output, "[%llu] LogData(%d/%d) at %d:%d:%d.%d|%d:%d:%d.%d\n", index, log.date.day, log.date.month, 
+            log.server_time.hour, log.server_time.min, log.server_time.sec, log.server_time.ms, 
+            log.server_time.hour, log.server_time.min, log.server_time.sec, log.server_time.ms);
     }
-#endif
+}
+
+void
+runc_command(Runc_Ctx* ctx, const char* line, uint64_t index)
+{
+    //example_expanded(ctx, line, index);
+    example_compressed(ctx, line, index);
 }
