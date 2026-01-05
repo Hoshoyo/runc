@@ -265,7 +265,10 @@ main(int argc, char** argv)
         return 0;
     }
 
-    char* runc_path = nob_temp_dir_name(argv[0]);
+    char exepath[MAX_PATH];
+    GetModuleFileNameA(NULL, exepath, MAX_PATH);
+
+    char* runc_path = nob_temp_dir_name(exepath);
     char* name = nob_temp_file_name(argv[2]);
     char* ext = nob_temp_file_ext(argv[2]);
     if(ext)
