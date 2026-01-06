@@ -75,10 +75,14 @@ struct Runc_Ctx {
 };
 
 #ifndef RUNC_API
+#ifdef _WIN32
 #ifdef __cplusplus
 #define RUNC_API extern "C" __declspec(dllexport)
 #else
 #define RUNC_API __declspec(dllexport)
+#endif
+#else
+#define RUNC_API
 #endif
 #endif
 

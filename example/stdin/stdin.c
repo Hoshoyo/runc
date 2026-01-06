@@ -16,5 +16,5 @@ runc_command(Runc_Ctx* ctx, const char* line, uint64_t index)
     if(!ctx->rc_match(ctx, &line, "#define {id} {f}", &name, &name_size, &value))
         return;
 
-    fprintf(ctx->output, "%f\n", value);
+    printf("%f\n", value);
 }

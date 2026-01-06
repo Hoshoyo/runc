@@ -1087,13 +1087,9 @@ NOBDEF bool nob_cmd_run_opt(Nob_Cmd *cmd, Nob_Cmd_Opt opt)
         opt_fdout = &fdout;
     }
     if (opt.stderr_path) {
-        if(opt.stdout_path && strcmp(opt.stderr_path, opt.stdout_path) == 0) {
-            fderr = fdout;
-        } else {
-            fderr = nob_fd_open_for_write(opt.stderr_path);
-            if (fderr == NOB_INVALID_FD) nob_return_defer(false);
-            opt_fderr = &fderr;
-        }
+        fderr = nob_fd_open_for_write(opt.stderr_path);
+        if (fderr == NOB_INVALID_FD) nob_return_defer(false);
+        opt_fderr = &fderr;
     }
     Nob_Proc proc = nob__cmd_start_process(*cmd, opt_fdin, opt_fdout, opt_fderr);
 
@@ -1106,8 +1102,8 @@ NOBDEF bool nob_cmd_run_opt(Nob_Cmd *cmd, Nob_Cmd_Opt opt)
 
 defer:
     if (opt_fdin)  nob_fd_close(*opt_fdin);
-    if (opt_fdout && fdout != stdout) nob_fd_close(*opt_fdout);
-    if (opt_fderr && fderr != stderr) nob_fd_close(*opt_fderr);
+    if (opt_fdout) nob_fd_close(*opt_fdout);
+    if (opt_fderr) nob_fd_close(*opt_fderr);
     cmd->count = 0;
     return result;
 }

@@ -1,8 +1,15 @@
+// TODO(psv): accept function name as parameter
+
 #define NOB_IMPLEMENTATION
 #include <nob.h>
 #include <string.h>
 #include <stdio.h>
 #include <assert.h>
+#ifdef __linux__
+#include <limits.h>
+#include <dlfcn.h>
+#include <errno.h>
+#endif
 
 #define RUNC_API
 #include "runc.h"
@@ -364,9 +371,15 @@ static void* runc_scratch_data;
 uint64_t
 runc_file_size(FILE* file)
 {
+    #ifdef _WIN32
     _fseeki64(file, 0, SEEK_END);
     uint64_t size_bytes = _ftelli64(file);
     _fseeki64(file, 0, SEEK_SET);
+    #else
+    fseek(file, 0, SEEK_END);
+    uint64_t size_bytes = ftell(file);
+    fseek(file, 0, SEEK_SET);
+    #endif
     return size_bytes;
 }
 
@@ -382,9 +395,30 @@ runc_process_file(Runc_Ctx* ctx, runc_command_t* cmd)
         char* line = fgets(runc_scratch_data, ctx->input_size_bytes, input);
         if(!line)
             break;
+
         cmd(ctx, line, index);
         index++;
     }
+}
+
+const char*
+runc_os_error()
+{
+#if _WIN32
+    return nob_win32_error_message(GetLastError());
+#else
+    return strerror(errno);
+#endif
+}
+
+void*
+runc_os_procaddress(void* handle, const char* name)
+{
+#ifdef _WIN32
+    return GetProcAddress(handle, name);
+#else
+    return dlsym(handle, name);
+#endif
 }
 
 int
@@ -396,8 +430,13 @@ main(int argc, char** argv)
         return 0;
     }
 
+#ifdef _WIN32
     char exepath[MAX_PATH];
     GetModuleFileNameA(NULL, exepath, MAX_PATH);
+#else
+    char exepath[PATH_MAX];
+    readlink("/proc/self/exe", exepath, PATH_MAX);
+#endif
 
     char* runc_path = nob_temp_dir_name(exepath);
     char* name = nob_temp_file_name(argv[2]);
@@ -414,16 +453,19 @@ main(int argc, char** argv)
         input = fopen(argv[1], "rb");
     if(!input)
     {
-        nob_log(NOB_ERROR, "Could not open input file '%s' for read. Error: %s", argv[1], nob_win32_error_message(GetLastError()));
+        nob_log(NOB_ERROR, "Could not open input file '%s' for read. Error: %s", argv[1], runc_os_error());
         return 1;
     }
 
     Nob_Cmd cmd = {0};
 #if USE_CLANG
-    nob_cmd_append(&cmd, "clang", "-shared");
+    nob_cmd_append(&cmd, "clang", "-shared", "-fPIC");
     nob_cmd_append(&cmd, argv[2]);
     nob_cmd_append(&cmd, nob_temp_sprintf("-I%s/../src", runc_path));
     nob_cmd_append(&cmd, "-o", nob_temp_sprintf("%s.dll", name));
+    #ifdef __linux__
+    nob_cmd_append(&cmd, "-ldl");
+    #endif
 #else
     nob_cmd_append(&cmd, "cl", "/nologo");
     //nob_cmd_append(&cmd, "/Zi");
@@ -438,17 +480,23 @@ main(int argc, char** argv)
     if (!nob_cmd_run(&cmd, .stdout_path = buffer))
         return 1;
 
+    
+    #ifdef _WIN32
     HMODULE lib = LoadLibraryA(nob_temp_sprintf("%s.dll", name));
+    #else
+    void* lib = dlopen(nob_temp_sprintf("./%s.dll", name), RTLD_LAZY);
+    #endif
+    
     if(!lib)
     {
-        nob_log(NOB_ERROR, "Could not open library %s. Error: %s", nob_temp_sprintf("%s.dll", name), nob_win32_error_message(GetLastError()));
+        nob_log(NOB_ERROR, "Could not open library %s. Error: %s", nob_temp_sprintf("%s.dll", name), dlerror());
         return 1;
     }
 
-    i_runc_initialize = (runc_initialize_t*)GetProcAddress(lib, "runc_initialize");
-    i_runc_finalize = (runc_finalize_t*)GetProcAddress(lib, "runc_finalize");
-    i_runc_command = (runc_command_t*)GetProcAddress(lib, "runc_command");
-
+    i_runc_initialize = (runc_initialize_t*)runc_os_procaddress(lib, "runc_initialize");
+    i_runc_finalize = (runc_finalize_t*)runc_os_procaddress(lib, "runc_finalize");
+    i_runc_command = (runc_command_t*)runc_os_procaddress(lib, "runc_command");
+    
     if(!i_runc_command)
     {
         nob_log(NOB_ERROR, "Could not find API runc_command on '%s'.", argv[2]);
@@ -460,7 +508,11 @@ main(int argc, char** argv)
     if(input == stdin)
     {
         while(runc_file_size(input) == 0)
+        #ifdef _WIN32
             Sleep(10);
+        #else
+            usleep(10000);
+        #endif
     }
 
     Runc_Ctx ctx = { 

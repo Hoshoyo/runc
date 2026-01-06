@@ -67,7 +67,7 @@ build_runc()
 #endif
 
     // Source
-    nob_cmd_append(&cmd, SOURCE_PATH"/*.c");
+    nob_cmd_append(&cmd, SOURCE_PATH"/runc.c");
     nob_cmd_append(&cmd, "-I"INCLUDE_PATH);
     nob_cc_output(&cmd, "runc.exe");
     
@@ -76,6 +76,10 @@ build_runc()
 
     return 0;
 }
+
+#ifdef __linux__
+#define _chdir chdir
+#endif
 
 int main(int argc, char **argv)
 {
