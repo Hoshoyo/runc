@@ -8,10 +8,12 @@ typedef struct Runc_Ctx Runc_Ctx;
 
 #define MAX_USER_TYPES 64
 typedef void runc_new_type_t(Runc_Ctx*,const char**, va_list*);
+typedef void runc_new_struct_type_t(Runc_Ctx*,const char**, void*);
 
 typedef struct {
-    runc_new_type_t* match_func;
-    const char*      typename;
+    runc_new_type_t*        match_func;
+    runc_new_struct_type_t* match_struct_func;
+    const char*             typename;
 } Runc_UserType;
 
 struct Runc_Ctx {
@@ -68,6 +70,7 @@ struct Runc_Ctx {
 
     bool     (*rc_match)(Runc_Ctx* ctx, const char** line, char* pattern, ...);
     bool     (*rc_vmatch)(Runc_Ctx* ctx, const char** line, char* pattern, va_list* args);
+    bool     (*rc_match_struct)(Runc_Ctx* ctx, const char** line, char* pattern, void* output);
     void     (*rc_clean_dir)();
 };
 

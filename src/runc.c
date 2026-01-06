@@ -36,6 +36,136 @@ rc_parse_char(const char** stream)
 }
 
 bool
+runc_match_struct(Runc_Ctx* ctx, const char** in_line, char* pattern, void* in_output)
+{
+    #define MIN(A, B) (((A) < (B)) ? (A) : (B))
+    #define NEXT_FIELD(FIELDSIZE) do { \
+        uint64_t alignment = MIN(sizeof(void*), (FIELDSIZE)); \
+        uint64_t summed = ((alignment - (total_size % alignment)) % alignment); \
+        output += summed + (FIELDSIZE); \
+        total_size += summed + (FIELDSIZE); \
+    } while(0)
+
+    char* output = (char*)in_output;
+
+    const char* line = *in_line;
+
+    char* start_out = output;
+
+    uint64_t total_size = 0;
+
+    for (char* at = pattern; *at; ++at)
+    {
+        char c = *at;
+        switch (c)
+        {
+        case ' ': case '\t': case '\r': {
+            if (!is_whitespace(*line))
+                return false;
+            while (is_whitespace(*line))
+                line++;
+        } break;
+        case '{': {
+            at++;
+            const char* id = at;
+
+            int id_len = (*at == '*') ? at++, 1 : ctx->rc_parse_identifier((const char**)&at);
+            if (id_len <= 0)
+                return false;
+
+            if (*at != '}')
+                return false;
+
+            if (id_len == 1)
+            {
+                switch (*id)
+                {
+                case '*': {
+                    char end = at[1];
+                    *(const char**)output = line;
+                    NEXT_FIELD(sizeof(char*));
+                    int size = 0;
+                    while (*line != end && *line != '\n')
+                    {
+                        size++;
+                        line++;
+                    }
+                    *(int*)output = size;
+                    NEXT_FIELD(sizeof(int));
+                } break;
+                case 'd': {
+                    if (*line >= '0' && *line <= '9' || (line[0] == '-' && line[1] >= '0' && line[1] <= '9'))
+                    {
+                        *(int64_t*)output = ctx->rc_parse_int64(&line);
+                        NEXT_FIELD(sizeof(int64_t));
+                    }
+                    else
+                        return false;
+                } break;
+                case 'x': {
+                    if (*line >= '0' && *line <= '9' || *line >= 'a' && *line <= 'f' || *line >= 'A' && *line <= 'F')
+                    {
+                        *(uint64_t*)output = ctx->rc_parse_uint64_hex(&line);
+                        NEXT_FIELD(sizeof(uint64_t));
+                    }
+                    else
+                        return false;
+                } break;
+                case 'f': {
+                    if (*line >= '0' && *line <= '9')
+                    {
+                        *(double*)output = ctx->rc_parse_float64(&line);
+                        NEXT_FIELD(sizeof(double));
+                    }
+                    else
+                        return false;
+                } break;
+                default:
+                    return false;
+                }
+            }
+            else if (strncmp(id, "id", id_len) == 0)
+            {
+                if (*line >= 'a' && *line <= 'z' || *line >= 'A' && *line <= 'Z' || *line == '_')
+                {
+                    *(const char**)output = line;
+                    NEXT_FIELD(sizeof(const char*));
+
+                    *(int*)output = ctx->rc_parse_identifier(&line);
+                    NEXT_FIELD(sizeof(int));
+                }
+                else
+                    return false;
+            }
+            else
+            {
+                bool found = false;
+                for (int i = 0; i < MAX_USER_TYPES; ++i)
+                {
+                    if (strncmp(id, ctx->user_types[i].typename, strlen(ctx->user_types[i].typename)) == 0)
+                    {
+                        found = true;
+                        ctx->user_types[i].match_struct_func(ctx, &line, output);
+                        break;
+                    }
+                }
+                if (!found)
+                    return false;
+            }
+        } break;
+        default: {
+            if (*line != c)
+                return false;
+            line++;
+        } break;
+        }
+    }
+
+    *in_line = line;
+    return true;
+}
+
+bool
 runc_vmatch(Runc_Ctx* ctx, const char** in_line, char* pattern, va_list* args)
 {
     const char* line = *in_line;
@@ -225,6 +355,7 @@ runc_init_helper_api(Runc_Ctx* ctx)
 
     ctx->rc_match = runc_match;
     ctx->rc_vmatch = runc_vmatch;
+    ctx->rc_match_struct = runc_match_struct;
     ctx->rc_clean_dir = runc_clean_dir;
 }
 
@@ -242,7 +373,7 @@ runc_file_size(FILE* file)
 void
 runc_process_file(Runc_Ctx* ctx, runc_command_t* cmd)
 {
-    assert(ctx->input && ctx->output && "input and output file must be set");
+    assert(ctx->input && "input and output file must be set");
 
     FILE* input = ctx->input;
     uint64_t index = 0;
@@ -259,9 +390,9 @@ runc_process_file(Runc_Ctx* ctx, runc_command_t* cmd)
 int
 main(int argc, char** argv)
 {
-    if(argc <= 3)
+    if(argc <= 2)
     {
-        printf("usage: %s <input_file> <commands.c> <output_file>\n", argv[0]);
+        printf("usage: %s <input_file> <commands.c>\n", argv[0]);
         return 0;
     }
 
@@ -287,17 +418,6 @@ main(int argc, char** argv)
         return 1;
     }
 
-    FILE* output = 0;
-    if(strcmp(argv[3], "stdout") == 0)
-        output = stdout;
-    else
-        output = fopen(argv[3], "wb");
-    if(!output)
-    {
-        nob_log(NOB_ERROR, "Could not open output file '%s' for write. Error: %s", argv[3], nob_win32_error_message(GetLastError()));
-        return 1;
-    }
-
     Nob_Cmd cmd = {0};
 #if USE_CLANG
     nob_cmd_append(&cmd, "clang", "-shared");
@@ -313,18 +433,10 @@ main(int argc, char** argv)
     nob_cmd_append(&cmd, nob_temp_sprintf("/OUT:%s.dll", name));
 #endif
 
-    if(output == stdout)
-    {
-        char buffer[256] = {0};
-        sprintf(buffer, "%s.out", name);
-        if (!nob_cmd_run(&cmd, .stdout_path = buffer))
-            return 1;
-    }
-    else 
-    {
-        if (!nob_cmd_run(&cmd, 0))
-            return 1;
-    }
+    char buffer[256] = {0};
+    sprintf(buffer, "%s.out", name);
+    if (!nob_cmd_run(&cmd, .stdout_path = buffer))
+        return 1;
 
     HMODULE lib = LoadLibraryA(nob_temp_sprintf("%s.dll", name));
     if(!lib)
@@ -354,7 +466,6 @@ main(int argc, char** argv)
     Runc_Ctx ctx = { 
         .input = input, 
         .input_size_bytes = runc_file_size(input),
-        .output = output,
     };
 
     runc_scratch_data = calloc(1, ctx.input_size_bytes + 1);
